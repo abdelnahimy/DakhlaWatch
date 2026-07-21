@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environments
+.env
+.venv
+env/
+venv/
+.conda/
+
+# Data (large files — stored locally, not in Git)
+data/raw/
+data/processed/
+data/exports/
+
+# Model checkpoints (large — use Git LFS or exclude)
+*.pth
+*.pt
+*.ckpt
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Outputs (generated files)
+outputs/figures/*.png
+outputs/maps/*.html
+outputs/projections/*.tif
+
+# Keep placeholder files
+!outputs/figures/.gitkeep
+!outputs/maps/.gitkeep
+!outputs/projections/.gitkeep
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/exports/.gitkeep

@@ -1,0 +1,40 @@
+# DakhlaWatch AI — Project Configuration
+# ========================================
+# Edit these values to match your setup
+
+project:
+  name: DakhlaWatch AI
+  version: 1.0.0
+  competition: Let's Challenge 11.0
+  deadline: 2026-10-29
+
+area_of_interest:
+  name: Dakhla Peninsula, Morocco
+  west:  -16.10
+  east:  -15.60
+  south:  23.50
+  north:  24.20
+  crs: EPSG:32628
+
+data:
+  years_start: 2017
+  years_end:   2025
+  cloud_threshold: 20       # max cloud cover % per Sentinel-2 scene
+  target_resolution: 10     # meters (Sentinel-2 native)
+  image_size: 256           # pixels (H x W after resize)
+  gee_folder: DakhlaWatch   # Google Drive export folder name
+
+model:
+  sequence_length: 5        # T — number of input years
+  hidden_channels: 64       # ConvLSTM hidden state size
+  learning_rate: 0.001
+  epochs: 80
+  batch_size: 2
+
+paths:
+  raw_data:   data/raw/
+  processed:  data/processed/
+  exports:    data/exports/
+  outputs:    outputs/
+  model_ckpt: data/processed/best_model.pth
+  dataset:    data/processed/dataset.npz
