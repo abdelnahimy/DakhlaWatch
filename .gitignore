@@ -18,6 +18,7 @@ venv/
 .conda/
 
 # Data (large files — stored locally, not in Git)
+data/
 data/raw/
 data/processed/
 data/exports/
