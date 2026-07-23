@@ -19,13 +19,9 @@ venv/
 
 # Data (large files — stored locally, not in Git)
 data/DakhlaWatch/
-data/raw/
-data/processed/
-data/exports/
 data/DakhlaWatch_monthly/
 
 # Model checkpoints (large — use Git LFS or exclude)
-*.pth
 *.pt
 *.ckpt
 
