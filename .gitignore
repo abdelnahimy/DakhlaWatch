@@ -18,7 +18,7 @@ venv/
 .conda/
 
 # Data (large files — stored locally, not in Git)
-data/DakhlaWatch/
+data/DakhlaWatch_yearly/
 data/DakhlaWatch_monthly/
 
 # Model checkpoints (large — use Git LFS or exclude)
