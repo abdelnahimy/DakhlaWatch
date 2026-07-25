@@ -17,16 +17,15 @@
 
 ## 📌 Overview
 
-**DakhlaWatch AI** is a deep learning system that monitors and predicts coastal erosion risk along the Dakhla peninsula on Morocco's Atlantic coast. It combines 11 years of free satellite imagery (2015–2025) with a ConvLSTM neural network to generate shoreline change maps and project future erosion risk through 2050.
+**DakhlaWatch AI** is a deep learning system that monitors and predicts coastal erosion risk along the Dakhla peninsula on Morocco's Atlantic coast. It combines over 9 years of free satellite imagery (2017–2026) with a ConvLSTM neural network to generate shoreline change maps and project future erosion risk through 2050.
 
-The system is designed as a decision-support tool for local authorities, specifically targeting the **Dakhla Atlantic Port** — a €1.2 billion infrastructure investment currently under construction — whose perimeter faces documented and growing coastal erosion risk.
+The system is designed as a decision-support tool for local authorities, specifically targeting the **Dakhla Atlantic Port** — a €1.2 billion infrastructure investment currently under construction — and the **Village de Pêche de Lassarga** fishing community, both of which face documented and growing coastal erosion risk.
 
 ### Why Dakhla?
 
 Dakhla sits on a narrow peninsula fully exposed to Atlantic swell on three sides. The city is simultaneously:
 - Home to Morocco's most ambitious port project (1.3km marine bridge, 650 hectares, opening 2027)
 - A major fishing economy (sardines, octopus) dependent on stable shorelines
-- A fast-growing eco-tourism destination built around the lagoon
 - Strategically positioned in the Dakhla-Oued Eddahab region, where climate resilience planning is urgent
 
 ---
@@ -34,13 +33,13 @@ Dakhla sits on a narrow peninsula fully exposed to Atlantic swell on three sides
 ## 🎯 What the System Does
 
 ```
-Sentinel-2 L2A imagery (2015–2025) via Google Earth Engine Python API
+Sentinel-2 L2A imagery (2017–2026) via Google Earth Engine Python API
         ↓
-   Annual NDWI median composite (one GeoTIFF per year, ~1–2 GB total)
+   NDWI composites — annual (Phase 1) or monthly (Phase 2)
         ↓
-   Annual shoreline extraction (water/land boundary per year)
+   Shoreline extraction (water/land boundary per timestep)
         ↓
-   ConvLSTM model training (spatiotemporal prediction — Phase 1)
+   ConvLSTM model training (spatiotemporal prediction)
         ↓
    Future shoreline projections (2030 / 2040 / 2050)
         ↓
@@ -48,7 +47,7 @@ Sentinel-2 L2A imagery (2015–2025) via Google Earth Engine Python API
 ```
 
 **Key outputs:**
-- 11-year animated shoreline change map for Dakhla (2015 → 2025)
+- Animated shoreline change map for Dakhla (2015 → 2026)
 - AI-predicted shoreline positions for 2030, 2040, and 2050
 - Risk score per coastal zone (Atlantic Port / Village de Pêche de Lassarga)
 - SHAP explainability maps showing which factors drive each prediction
@@ -58,48 +57,47 @@ Sentinel-2 L2A imagery (2015–2025) via Google Earth Engine Python API
 
 ## 🧠 Model Architecture
 
-The core model is a **3-layer ConvLSTM encoder + convolutional decoder**, based on the methodology of:
+The core model is a **ConvLSTM encoder + convolutional decoder**, based on:
 
 > *"Development of a ConvLSTM-Net Model for Coastal Erosion Hazard Prediction"*
 > — Engineering, Technology & Applied Science Research (ETASR), Vol. 16, Issue 3, June 2026
 
 Unlike standard LSTMs that process sequences of vectors, ConvLSTM replaces all linear operations with convolutions — allowing it to simultaneously capture **spatial patterns** (where the coastline is) and **temporal patterns** (how it moves over time).
 
-```
-Input:  (Batch, T=5, Channels=1, H=256, W=256)   ← 1 channel = NDWI only (Phase 1)
-        ↓
-   ConvLSTMCell Layer 1  (64 hidden channels)
-        ↓
-   ConvLSTMCell Layer 2  (64 hidden channels)
-        ↓
-   ConvLSTMCell Layer 3  (64 hidden channels)
-        ↓
-   Conv2D Decoder  (64 → 32 → 1 channel)
-        ↓
-   Sigmoid activation
-        ↓
-Output: (Batch, 1, H=256, W=256)  — water probability map at T+1
-```
+Model capacity is scaled to match available training data:
 
-**Training strategy:**
-- Split: 2015–2022 train / 2023 validation / 2024–2025 test (chronological, never random)
+| Phase | Data | Architecture | Params |
+|---|---|---|---|
+| Phase 1 — Annual | ~36 train samples (patch-augmented) | 2-layer, 16 hidden channels | ~75K |
+| Phase 2 — Monthly | ~900+ train samples (patch-augmented) | Scale up incrementally (32→64 channels) based on val loss | TBD |
+
+**Training strategy (all phases):**
+- Chronological train / val / test split (never random)
 - Loss: Binary Cross-Entropy
-- Optimizer: AdamW (lr=1e-3)
-- Epochs: 80, best checkpoint saved by validation loss
+- Optimizer: AdamW with weight decay (1e-3)
+- Dropout (0.3) between ConvLSTM layers
+- Early stopping (patience=10) instead of fixed epochs
 
 ---
 
 ## 🗺️ Development Phases
 
-### ✅ Phase 1 — NDWI Only (Current)
-Train ConvLSTM using **annual NDWI composites** as the sole input channel. This establishes a strong baseline following the same methodology as the Louisiana shoreline study (Landsat + GEE + NDWI + ML).
+### ✅ Phase 1 — Annual Composites (Pipeline Validation)
+Train ConvLSTM on annual NDWI composites to validate the full pipeline end-to-end.
 
-- Input: 11 × `ndwi_YYYY.tif` (2015–2025)
-- Channels: 1 (NDWI)
-- Data size: ~1–2 GB total
+- Input: yearly `ndwi_YYYY.tif` files (2015–2025, 9 files)
+- Patch augmentation: 9 overlapping 128×128 patches per image → ~36 train samples
+- **Purpose:** smoke test, not final results — treat metrics from this phase accordingly
 
-### 🔜 Phase 2 — Multi-Variable (Planned)
-Extend the model with additional environmental input channels stacked per year:
+### 🔜 Phase 2 — Monthly Composites (Real Training Data)
+Denser time series for a properly trained, evaluable model.
+
+- Input: monthly `ndwi_YYYYMM.tif` files (~130 files, 2015–2026)
+- Patch augmentation: 9 patches × ~105 sequences ≈ 900–1,000 train samples
+- **Purpose:** headline reportable results, final projections, jury-facing metrics
+
+### 🔜 Phase 3 — Multi-Variable (Planned)
+Extend the model with additional environmental channels:
 
 | Channel | Variable | Source |
 |---|---|---|
@@ -107,9 +105,6 @@ Extend the model with additional environmental input channels stacked per year:
 | 2 | Max wave height | Copernicus Marine (CMEMS) |
 | 3 | Wind speed | ERA5 (ECMWF) |
 | 4 | Elevation (DEM) | SRTM via GEE |
-
-- Input shape: `(11 years, 4 channels, 256, 256)`
-- Expected improvement over Phase 1 baseline
 
 ---
 
@@ -120,68 +115,65 @@ DakhlaWatch/
 │
 ├── README.md
 ├── requirements.txt
-├── config.yaml                        ← all settings (AOI, years, model params)
-├── verify_setup.py                    ← checks environment + GPU before starting
-├── dashboard.py                       ← Streamlit dashboard, run standalone (streamlit run dashboard.py)
+├── config.yaml                          ← AOI, date ranges, model hyperparams
+├── verify_setup.py                      ← checks environment + GPU before starting
+├── dashboard.py                         ← Streamlit dashboard (streamlit run dashboard.py)
 │
 ├── data/
-│   ├── DakhlaWatch_yearly/            ← Phase 1 — annual NDWI composites (GEE exports)
+│   ├── DakhlaWatch_yearly/              ← Phase 1 annual NDWI GeoTIFFs (GEE exports)
 │   │   ├── ndwi_2017.tif
 │   │   ├── ndwi_2018.tif
 │   │   ├── ...
 │   │   └── ndwi_2025.tif
 │   │
-│   ├── DakhlaWatch_monthly/           ← Phase 2 — monthly NDWI composites (GEE exports)
-│   │   ├── dakhla_2017_01.tif
-│   │   ├── dakhla_2017_02.tif
+│   ├── DakhlaWatch_monthly/             ← Phase 2 monthly NDWI GeoTIFFs (GEE exports)
+│   │   ├── ndwi_201710.tif
+│   │   ├── ndwi_201711.tif
 │   │   ├── ...
-│   │   └── dakhla_2025_12.tif
+│   │   └── ndwi_202606.tif
 │   │
-│   ├── auxiliary/                     ← supporting environmental datasets (used in Phase 3)
-│   │   ├── cmems_waves.nc             ← wave height (CMEMS, 2017–2025)
-│   │   ├── era5_wind.nc               ← wind speed & pressure (ERA5, 2017–2026)
-│   │   └── srtm_dakhla.tif            ← elevation DEM (SRTM 30m)
+│   ├── auxiliary/                       ← Phase 3 environmental datasets
+│   │   ├── cmems_waves.nc               ← wave height (CMEMS, 2017–2026)
+│   │   ├── era5_wind.nc                 ← wind speed (ERA5, 2017–2026)
+│   │   └── srtm_dakhla.tif              ← elevation DEM (SRTM 30m)
 │   │
-│   └── processed/                     ← generated by preprocessing notebooks
-│       ├── phase1_dataset.npz
-│       ├── phase2_dataset.npz
-│       ├── phase3_dataset.npz
-│       ├── best_model_p1.pth
-│       ├── best_model_p2.pth
-│       ├── best_model_p3.pth
-│       └── hero_shoreline_change.png  ← 2017→2025 change map (presentation visual)
+│   └── processed/                       ← generated outputs (do not edit manually)
+│       ├── phase1_dataset.npz           ← preprocessed arrays for Phase 1
+│       ├── phase2_dataset.npz           ← preprocessed arrays for Phase 2
+│       ├── phase3_dataset.npz           ← preprocessed arrays for Phase 3
+│       ├── best_model_p1.pth            ← best checkpoint — Phase 1
+│       ├── best_model_p2.pth            ← best checkpoint — Phase 2
+│       ├── best_model_p3.pth            ← best checkpoint — Phase 3
+│       └── hero_shoreline_change.png    ← 2017→2026 change map (presentation visual)
 │
 ├── gee/
-│   ├── 01_check_scenes.js             ← diagnostic: count clean scenes per month/year
-│   ├── 02_export_yearly.js            ← export annual NDWI composites (Phase 1)
-│   └── 03_export_monthly.js           ← export monthly NDWI composites (Phase 2)
+│   ├── gee_data_yearly.py               ← GEE Python API: export annual NDWI composites
+│   └── gee_data_monthly.py              ← GEE Python API: export monthly NDWI composites
 │
 ├── notebooks/
-│   ├── 00_shared/
-│   │   ├── convlstm.ipynb             ← shared ConvLSTM architecture
-│   │   └── data_exploration.ipynb     ← visualize raw GeoTIFFs, check AOI coverage
+│   ├── 00_data_exploration.ipynb        ← visualize raw GeoTIFFs, check AOI + tile coverage
 │   │
-│   ├── 01_yearly_composites/          ← Phase 1
-│   │   ├── 01_preprocess.ipynb        ← yearly GeoTIFFs → phase1_dataset.npz
-│   │   ├── 02_train.ipynb             ← train ConvLSTM on yearly data
-│   │   └── 03_evaluate.ipynb          ← metrics, SHAP maps, projections
+│   ├── 01_yearly_composites/            ← Phase 1
+│   │   ├── 01_preprocess.ipynb          ← yearly GeoTIFFs → phase1_dataset.npz
+│   │   ├── 02_train.ipynb               ← train ConvLSTM on yearly data
+│   │   └── 03_evaluate.ipynb            ← metrics, persistence baseline comparison
 │   │
-│   ├── 02_monthly_composites/         ← Phase 2
-│   │   ├── 01_preprocess.ipynb        ← monthly GeoTIFFs → phase2_dataset.npz
-│   │   ├── 02_train.ipynb             ← train ConvLSTM on monthly data
-│   │   └── 03_evaluate.ipynb          ← compare with Phase 1 results
+│   ├── 02_monthly_composites/           ← Phase 2
+│   │   ├── 01_preprocess.ipynb          ← monthly GeoTIFFs → phase2_dataset.npz
+│   │   ├── 02_train.ipynb               ← train scaled-up ConvLSTM on monthly data
+│   │   └── 03_evaluate.ipynb            ← headline metrics, SHAP maps, projections
 │   │
-│   ├── 03_multivariate/               ← Phase 3 — NDWI + waves/wind/DEM combined
-│   │   ├── 01_preprocess.ipynb        ← merge NDWI with waves, wind, elevation → phase3_dataset.npz
-│   │   ├── 02_train.ipynb             ← train model with extra input channels
-│   │   └── 03_evaluate.ipynb          ← does adding waves/wind/elevation improve prediction?
+│   ├── 03_multivariate/                 ← Phase 3
+│   │   ├── 01_preprocess.ipynb          ← merge NDWI + waves/wind/DEM → phase3_dataset.npz
+│   │   ├── 02_train.ipynb               ← train multi-channel model
+│   │   └── 03_evaluate.ipynb            ← does adding extra channels improve prediction?
 │   │
 │   └── 04_comparison/
-│       └── results_comparison.ipynb   ← yearly vs monthly vs multivariate, side by side
+│       └── results_comparison.ipynb     ← Phase 1 vs 2 vs 3 metrics side-by-side
 │
 └── docs/
-    ├── technical_report.pdf           ← full written report (submitted to jury)
-    └── presentation_slides.pdf        ← 10-slide jury presentation
+    ├── technical_report.pdf             ← full written report (submitted to jury)
+    └── presentation_slides.pdf          ← 10-slide jury presentation
 ```
 
 ---
@@ -195,63 +187,63 @@ git clone https://github.com/abdelnahimy/DakhlaWatch.git
 cd DakhlaWatch
 ```
 
-### 2. Install dependencies
+### 2. Create and activate virtual environment
 
 ```bash
-pip install earthengine-api rasterio numpy torch streamlit
+python -m venv venv
+venv\Scripts\activate          # Windows
+# source venv/bin/activate     # macOS/Linux
 ```
 
-> ⚠️ If you have multiple Python versions, use:
-> `C:\Python314\python.exe -m pip install earthengine-api`
+### 3. Install dependencies
 
-### 3. Authenticate with Google Earth Engine
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Authenticate with Google Earth Engine
 
 ```bash
 python -c "import ee; ee.Authenticate()"
 ```
 
-This opens a browser — log in with your Google account and paste the token back into the terminal.
+Log in with your Google account when the browser opens.
 
-### 4. Export annual NDWI composites to Google Drive
+### 5. Export NDWI composites to Google Drive
 
+**Phase 1 — annual (run first, faster):**
 ```bash
-python gee/gee_data.py
+python gee/gee_data_yearly.py
 ```
 
-This exports **11 GeoTIFF files** (one per year, 2015–2025) to a `DakhlaWatch/` folder in your Google Drive. Each file is an annual cloud-free median NDWI composite at 10m resolution covering the Dakhla AOI (~1–2 GB total).
-
-> ⏱ Export runs on GEE servers — takes 20–40 minutes. Monitor progress with:
-> ```python
-> import ee; ee.Initialize(project="your-project-id")
-> for t in ee.batch.Task.list()[:11]: print(t.status()['description'], '->', t.status()['state'])
-> ```
-
-Once all tasks show `COMPLETED`, download the `DakhlaWatch/` folder from Google Drive into `data/DakhlaWatch/`.
-
-### 5. Preprocess the data
-
+**Phase 2 — monthly (run after Phase 1 pipeline is validated):**
 ```bash
-python src/01_preprocess.py
+python gee/gee_data_monthly.py
 ```
 
-Outputs:
-- `data/processed/dataset.npz` — ready-to-train NumPy arrays `(11, 1, 256, 256)`
-- `data/processed/hero_shoreline_change.png` — your hero visualization
-
-### 6. Train the model
-
-```bash
-python src/02_convlstm_model.py
+Monitor export progress:
+```python
+import ee; ee.Initialize(project="dakhlawatch-ai")
+for t in ee.batch.Task.list()[:20]:
+    print(t.status()['description'], '->', t.status()['state'])
 ```
 
-Outputs:
-- `data/processed/best_model.pth` — saved model checkpoint
-- Training loss printed every 10 epochs (~15 minutes on CPU, ~3 min on GPU)
+Once all tasks show `COMPLETED`, download the exported folders from Google Drive into `data/DakhlaWatch_yearly/` and `data/DakhlaWatch_monthly/` respectively.
 
-### 7. Run the dashboard
+### 6. Run notebooks in order
+
+For each phase, run notebooks in sequence:
+```
+notebooks/01_yearly_composites/01_preprocess.ipynb
+notebooks/01_yearly_composites/02_train.ipynb
+notebooks/01_yearly_composites/03_evaluate.ipynb
+```
+Then repeat for `02_monthly_composites/` once Phase 1 is validated.
+
+### 7. Launch the dashboard
 
 ```bash
-streamlit run src/dashboard.py
+streamlit run dashboard.py
 ```
 
 Opens at `http://localhost:8501`
@@ -260,20 +252,13 @@ Opens at `http://localhost:8501`
 
 ## 📊 Data Sources
 
-### Phase 1 (Active)
-
-| Source | What | Cost | Link |
-|---|---|---|---|
-| Copernicus / ESA | Sentinel-2 L2A optical (10m, 2015–2025) | Free | [dataspace.copernicus.eu](https://dataspace.copernicus.eu) |
-| Google Earth Engine | Cloud processing + annual NDWI export | Free (academic) | [earthengine.google.com](https://earthengine.google.com) |
-
-### Phase 2 (Planned)
-
-| Source | What | Cost | Link |
-|---|---|---|---|
-| Copernicus Marine (CMEMS) | Wave height, storm surge records | Free | [marine.copernicus.eu](https://marine.copernicus.eu) |
-| ERA5 (ECMWF) | Historical wind & weather (1940–present) | Free | [cds.climate.copernicus.eu](https://cds.climate.copernicus.eu) |
-| SRTM via GEE | 30m digital elevation model | Free | [earthengine.google.com](https://earthengine.google.com) |
+| Source | What | Phase | Cost | Link |
+|---|---|---|---|---|
+| Copernicus / ESA | Sentinel-2 L2A (10m, 2017–2026) | 1 & 2 | Free | [dataspace.copernicus.eu](https://dataspace.copernicus.eu) |
+| Google Earth Engine | Cloud processing + NDWI export | 1 & 2 | Free (academic) | [earthengine.google.com](https://earthengine.google.com) |
+| Copernicus Marine (CMEMS) | Wave height, storm surge | 3 | Free | [marine.copernicus.eu](https://marine.copernicus.eu) |
+| ERA5 (ECMWF) | Wind speed & pressure (1940–present) | 3 | Free | [cds.climate.copernicus.eu](https://cds.climate.copernicus.eu) |
+| SRTM via GEE | 30m digital elevation model | 3 | Free | [earthengine.google.com](https://earthengine.google.com) |
 
 **Total data cost: €0**
 
@@ -285,13 +270,14 @@ The Area of Interest (AOI) covers the full Dakhla peninsula:
 
 ```
 Bounding box (WGS84):
-  West:  -16.10°
-  East:  -15.60°
-  South:  23.50°
-  North:  24.20°
+  West:  -16.10°   East:  -15.60°
+  South:  23.50°   North:  24.20°
 ```
 
-Three focus zones within the AOI:
+> **Note:** the AOI spans two MGRS Sentinel-2 tiles. GEE's `.median()` compositor
+> auto-mosaics these seamlessly — no manual tile merging needed.
+
+Two priority coastal zones:
 
 | Zone | Priority | Risk (2026) | Rationale |
 |---|---|---|---|
@@ -300,17 +286,28 @@ Three focus zones within the AOI:
 
 ---
 
-## 📈 Results (placeholder — update after training)
+## 📈 Results
+
+### Phase 1 — Annual Composites (Pipeline Validation)
+
+| Metric | Value | Note |
+|---|---|---|
+| Test IoU | TBD | n=9 test patches — treat as smoke test only |
+| Test F1 | TBD | |
+| Test MAE | TBD | |
+| vs. Persistence baseline | TBD | Key sanity check — model must beat "copy last input" |
+
+### Phase 2 — Monthly Composites (Reportable Results)
 
 | Metric | Value |
 |---|---|
-| Test IoU (2024–2025) | TBD after training |
-| Mean Absolute Shoreline Error | TBD (target: < 25m) |
-| F1 Score (water/land) | TBD |
-| vs. Linear baseline improvement | TBD |
-| Projected retreat at Port by 2040 | TBD |
+| Test IoU | TBD after training |
+| Test F1 | TBD |
+| Test MAE | TBD (target: < 0.05) |
+| vs. Persistence baseline | TBD |
+| Projected shoreline retreat at Atlantic Port by 2040 | TBD |
 
-> Replace this table with your actual results after running `src/03_evaluate.py`
+> Update these tables after running `notebooks/02_monthly_composites/03_evaluate.ipynb`
 
 ---
 
@@ -321,7 +318,6 @@ Three focus zones within the AOI:
 
 2. **Shoreline change + ML (Louisiana study — methodological inspiration):**
    *Spatiotemporal Shoreline Change Assessment and Machine Learning Projections for Coastal Louisiana* — ScienceDirect, 2026
-   *(Uses Landsat + GEE + NDWI + DSAS + ML — same pipeline adapted for Sentinel-2 and Dakhla)*
 
 3. **Morocco shoreline precedent:**
    *Monitoring Shoreline Evolution on Morocco's Northern Atlantic Coast Using Remote Sensing and DSAS* — Sustainable Marine Structures, 2025
@@ -336,16 +332,15 @@ Three focus zones within the AOI:
 
 ## 🌐 Live Dashboard
 
-> 🚀 [dakhlawatch.streamlit.app](https://dakhlawatch.streamlit.app) ← deploy yours here after training
+> 🚀 [dakhlawatch.streamlit.app](https://dakhlawatch.streamlit.app) ← deploy after Phase 2 training
 
 ---
 
 ## 👤 Author
 
-**[Your Name]**
-Student — [Your University / Department]
-Competing at Let's Challenge 11.0 · October 29, 2026
-EST Dakhla, Ibnou Zohr University · Morocco
+**Abdel Nahimy**
+Student — ENSIASD Taroudant, Ibnou Zohr University
+Competing at Let's Challenge 11.0 · October 29, 2026 · Dakhla, Morocco
 
 ---
 
@@ -358,10 +353,10 @@ Satellite data © ESA / Copernicus Programme — free for research and education
 
 ## 🙏 Acknowledgements
 
-- **ESA Copernicus Programme** for free Sentinel-2 data covering Morocco's Atlantic coast since 2014
+- **ESA Copernicus Programme** for free Sentinel-2 data covering Morocco's Atlantic coast
 - **Google Earth Engine** for free academic cloud processing via Python API
-- **Let's Challenge** organizing committee — EST Dakhla & ENSA Kenitra — for creating this platform
-- The researchers behind the June 2026 ConvLSTM coastal erosion paper for the methodological foundation
+- **Let's Challenge** organizing committee — EST Dakhla & ENSA Kenitra
+- The researchers behind the June 2026 ConvLSTM coastal erosion paper
 - The Louisiana shoreline study authors for the NDWI + GEE + ML pipeline inspiration
 
 ---
