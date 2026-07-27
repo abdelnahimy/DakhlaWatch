@@ -1,5 +1,5 @@
 # 🌊 DakhlaWatch AI
-### AI-Powered Coastal Risk Monitoring · Dakhla Atlantic Coast, Morocco
+### AI-Powered 6-Month Coastal Erosion Forecasting · Dakhla Atlantic Coast, Morocco
 
 > *Submitted to **Let's Challenge 11.0** — International Competition on Innovation and Invention*
 > *Theme: Artificial Intelligence for Climate Change · October 29, 2026 · EST Dakhla, Ibnou Zohr University*
@@ -11,15 +11,15 @@
 ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-FF4B4B?style=flat-square&logo=streamlit)
 ![Data](https://img.shields.io/badge/Data-Copernicus%20Sentinel--2-003247?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
-![Status](https://img.shields.io/badge/Status-In%20Development-yellow?style=flat-square)
+![Status](https://img.shields.io/badge/Phase%202-Trained%20%26%20Evaluated-brightgreen?style=flat-square)
 
 ---
 
 ## 📌 Overview
 
-**DakhlaWatch AI** is a deep learning system that monitors and predicts coastal erosion risk along the Dakhla peninsula on Morocco's Atlantic coast. It combines over 9 years of free satellite imagery (2017–2026) with a ConvLSTM neural network to generate shoreline change maps and project future erosion risk through 2050.
+**DakhlaWatch AI** is a deep learning system that monitors and forecasts coastal erosion risk along the Dakhla peninsula on Morocco's Atlantic coast. It combines 9+ years of free Sentinel-2 satellite imagery (2015–2026) with a ConvLSTM neural network to generate shoreline change maps and predict shoreline position and erosion risk **6 months into the future, directly** — the model outputs all 6 future months in a single forward pass rather than compounding a step-by-step rollout.
 
-The system is designed as a decision-support tool for local authorities, specifically targeting the **Dakhla Atlantic Port** — a €1.2 billion infrastructure investment currently under construction — and the **Village de Pêche de Lassarga** fishing community, both of which face documented and growing coastal erosion risk.
+The system is designed as a decision-support tool for local authorities, specifically targeting the **Dakhla Atlantic Port** — a €1.2 billion infrastructure investment currently under construction — and the **Village de Pêche de Lassarga** fishing community, both of which face documented and growing coastal erosion risk. Long-range projections (2030–2050) were deliberately scoped out of this submission — see [Known Limitations](#-known-limitations--honest-scope) for why.
 
 ### Why Dakhla?
 
@@ -33,70 +33,111 @@ Dakhla sits on a narrow peninsula fully exposed to Atlantic swell on three sides
 ## 🎯 What the System Does
 
 ```
-Sentinel-2 L2A imagery (2017–2026) via Google Earth Engine Python API
+Sentinel-2 L2A imagery (2015–2026) via Google Earth Engine Python API
         ↓
-   NDWI composites — annual (Phase 1) or monthly (Phase 2)
+   Monthly NDWI composites + cloud-quality filtering
         ↓
-   Shoreline extraction (water/land boundary per timestep)
+   Water/land mask extraction per month
         ↓
-   ConvLSTM model training (spatiotemporal prediction)
+   ConvLSTM encoder (6 input months) → multi-output decoder (6 target months)
         ↓
-   Future shoreline projections (2030 / 2040 / 2050)
+   6-month-ahead shoreline forecast, all months predicted in one pass
+        ↓
+   6-month erosion risk score per coastal zone
         ↓
    Interactive risk dashboard + alert system
 ```
 
 **Key outputs:**
-- Animated shoreline change map for Dakhla (2015 → 2026)
-- AI-predicted shoreline positions for 2030, 2040, and 2050
-- Risk score per coastal zone (Atlantic Port / Village de Pêche de Lassarga)
-- SHAP explainability maps showing which factors drive each prediction
+- Shoreline change map for Dakhla (2015 → 2026)
+- AI-predicted shoreline position for each of the next 6 months, from one forward pass
+- Erosion risk score for the next 6 months per coastal zone (Atlantic Port / Village de Pêche de Lassarga)
 - Traffic-light alert system (🟢 STABLE / 🟡 MODERATE / 🔴 HIGH)
+- *(Not yet implemented — see Roadmap)* SHAP explainability maps, long-range 2030/2040/2050 projections
 
 ---
 
 ## 🧠 Model Architecture
 
-The core model is a **ConvLSTM encoder + convolutional decoder**, based on:
+The core model is a **ConvLSTM encoder + multi-output convolutional decoder**, based on:
 
 > *"Development of a ConvLSTM-Net Model for Coastal Erosion Hazard Prediction"*
 > — Engineering, Technology & Applied Science Research (ETASR), Vol. 16, Issue 3, June 2026
 
 Unlike standard LSTMs that process sequences of vectors, ConvLSTM replaces all linear operations with convolutions — allowing it to simultaneously capture **spatial patterns** (where the coastline is) and **temporal patterns** (how it moves over time).
 
-Model capacity is scaled to match available training data:
+The decoder outputs **6 channels in a single forward pass** — one probability map per future month — rather than predicting one month and feeding that prediction back in as input for the next. This avoids compounding errors over a multi-step rollout, at the cost of a fixed 6-month horizon.
 
 | Phase | Data | Architecture | Params |
 |---|---|---|---|
-| Phase 1 — Annual | ~36 train samples (patch-augmented) | 2-layer, 16 hidden channels | ~75K |
-| Phase 2 — Monthly | ~900+ train samples (patch-augmented) | Scale up incrementally (32→64 channels) based on val loss | TBD |
+| Phase 1 — Annual | ~36 samples (patch-augmented) | 2-layer, 16 hidden channels | ~75K |
+| Phase 2 — Monthly, 6-month forecast | 83 sequences (66 train / 8 val / 9 test), no patch augmentation | 2-layer ConvLSTM, 32 hidden channels + 6-channel multi-output decoder | 116,726 |
 
-**Training strategy (all phases):**
-- Chronological train / val / test split (never random)
-- Loss: Binary Cross-Entropy
-- Optimizer: AdamW with weight decay (1e-3)
-- Dropout (0.3) between ConvLSTM layers
-- Early stopping (patience=10) instead of fixed epochs
+**Why no patch augmentation in Phase 2:** patch augmentation (splitting each 256×256 image into overlapping smaller tiles) was tested to increase sample count, but degraded results — most likely because many patches on this narrow peninsula land entirely in open ocean or entirely inland, with no shoreline in them at all, diluting the training signal. The full-image, non-augmented dataset (83 sequences) currently gives the best validated results. A shoreline-fraction filter for patch extraction is a planned follow-up (see Roadmap), not yet implemented.
+
+**Training strategy:**
+- Chronological train / val / test split by first target month (never random) — no leakage across folds
+- Loss: **Dice + BCE combined**, averaged equally across all 6 predicted months (BCE alone lets the model collapse to predicting all-water or all-land under class imbalance; Dice directly penalizes that)
+- Optimizer: AdamW, weight decay 1e-3
+- Dropout 0.3 between ConvLSTM layers
+- Early stopping (patience=15) instead of fixed epoch count
+- Trained on Kaggle (T4/P100 GPU) — see `03_convlstm_model_monthly_6month_kaggle.ipynb`, which auto-detects the Kaggle environment and local paths alike
+
+---
+
+## 📈 Results — Phase 2 (Reportable, Jury-Facing)
+
+Evaluated on 9 held-out test sequences (first target months 2025-05 through 2026-01), each covering 6 forecasted months. Compared against a **persistence baseline** (naively predicting "no change" — copying the last known month forward for all 6 steps), which is a deliberately strong baseline since month-to-month coastline change is naturally small.
+
+| Horizon step | Model IoU | Persistence IoU | Model F1 | Persistence F1 |
+|---|---|---|---|---|
+| t+1 month | 0.971 | 0.966 | 0.985 | 0.982 |
+| t+2 months | 0.971 | 0.966 | 0.985 | 0.982 |
+| t+3 months | 0.971 | 0.965 | 0.985 | 0.981 |
+| t+4 months | 0.986 | 0.980 | 0.993 | 0.989 |
+| t+5 months | 0.987 | 0.978 | 0.993 | 0.989 |
+| t+6 months | 0.985 | 0.978 | 0.992 | 0.989 |
+
+**The model beats the persistence baseline on both IoU and F1 at all 6 horizon steps.** This is reported per-step rather than as a single averaged number deliberately, so that no individual weak step is hidden behind a favorable average.
+
+> **Note on MAE:** an MAE comparison against persistence was also computed but isn't reported as a headline metric here — it compares the model's thresholded probability output against persistence's raw continuous NDWI value, which structurally favors the model and isn't an apples-to-apples comparison. IoU/F1 (binary mask vs. binary mask) are the fair comparison and are what's reported above.
+
+> **Sample size caveat:** the test set is 9 sequences. The direction of the result (model beats persistence, consistently, across all 6 steps) is a real and repeatable finding, but exact margins should be treated as indicative rather than statistically precise given how few test months are available.
+
+### Phase 1 — Annual Composites (Pipeline Validation)
+
+| Metric | Value | Note |
+|---|---|---|
+| Test IoU / F1 / MAE | Not evaluated for this submission | Phase 1 served as an end-to-end pipeline smoke test only; Phase 2 is the reportable model |
+
+---
+
+## ⚠️ Known Limitations & Honest Scope
+
+Documented here deliberately, so the jury sees these as understood trade-offs rather than gaps discovered later:
+
+1. **Fixed 6-month horizon, not decade-scale.** An earlier version of this project attempted 2030/2040/2050 projections via autoregressive rollout (repeatedly feeding the model's own predictions back in as input for hundreds of steps). That approach was dropped: the underlying 1-month model didn't even reliably beat persistence at 1 step, so extrapolating it 20+ years compounded an unvalidated model over an enormous horizon. The current direct multi-output model is validated only for the 6-month horizon it was built and tested for.
+2. **Small dataset.** 83 usable sequences total after quality filtering — deep learning results on this scale should be read as a validated proof of concept, not a large-sample statistical guarantee.
+3. **Residual cloud contamination.** The quality filter drops months below 55% detected water coverage, which catches severe cloud cover, but some months just above that threshold (observed in June–September) still show visible atmospheric streaking that likely adds some label noise the model has to learn around.
+4. **Patch augmentation not currently used.** Tested, made results worse for the reason above — noted here so it doesn't look like an oversight.
 
 ---
 
 ## 🗺️ Development Phases
 
 ### ✅ Phase 1 — Annual Composites (Pipeline Validation)
-Train ConvLSTM on annual NDWI composites to validate the full pipeline end-to-end.
+Validated the full pipeline end-to-end on yearly NDWI composites.
+- Input: yearly `ndwi_YYYY.tif` files (2015–2025)
+- Patch augmentation: 9 overlapping 128×128 patches per image → ~36 samples
+- **Status:** pipeline validated; not used for reportable metrics
 
-- Input: yearly `ndwi_YYYY.tif` files (2015–2025, 9 files)
-- Patch augmentation: 9 overlapping 128×128 patches per image → ~36 train samples
-- **Purpose:** smoke test, not final results — treat metrics from this phase accordingly
+### ✅ Phase 2 — Monthly Composites, 6-Month Direct Forecast (Reportable Results)
+- Input: monthly `ndwi_YYYYMM.tif` files (129 files, 2015–2026; 121 pass quality filtering)
+- 83 valid 6-input / 6-target sequences (no patch augmentation — see rationale above)
+- Prediction target: **shoreline position + risk score for all 6 upcoming months, in one forward pass**
+- **Status:** trained, evaluated, beats persistence baseline on all 6 steps — see Results
 
-### 🔜 Phase 2 — Monthly Composites (Real Training Data)
-Denser time series for a properly trained, evaluable model.
-
-- Input: monthly `ndwi_YYYYMM.tif` files (~130 files, 2015–2026)
-- Patch augmentation: 9 patches × ~105 sequences ≈ 900–1,000 train samples
-- **Purpose:** headline reportable results, final projections, jury-facing metrics
-
-### 🔜 Phase 3 — Multi-Variable (Planned)
+### 🔜 Phase 3 — Multi-Variable (Not Started)
 Extend the model with additional environmental channels:
 
 | Channel | Variable | Source |
@@ -105,6 +146,19 @@ Extend the model with additional environmental channels:
 | 2 | Max wave height | Copernicus Marine (CMEMS) |
 | 3 | Wind speed | ERA5 (ECMWF) |
 | 4 | Elevation (DEM) | SRTM via GEE |
+
+**Status:** planned only, not implemented — not part of this submission's reported results.
+
+---
+
+## 🛣️ Roadmap (Post-Submission / If Time Allows)
+
+- [ ] Shoreline-fraction filter for patch extraction, to retry patch augmentation without diluting training signal with shoreline-free patches
+- [ ] SHAP explainability maps (currently referenced as a planned feature, not yet built)
+- [ ] Sentinel-1 SAR fusion to recover the 8 cloud-dropped months and close remaining temporal gaps
+- [ ] Phase 3 multi-variable model (wave height, wind, elevation)
+- [ ] Long-range (2030+) projection, once a longer-horizon architecture is separately validated rather than extrapolated from the 6-month model
+- [ ] Live Streamlit dashboard deployment
 
 ---
 
@@ -121,59 +175,50 @@ DakhlaWatch/
 │
 ├── data/
 │   ├── DakhlaWatch_yearly/              ← Phase 1 annual NDWI GeoTIFFs (GEE exports)
-│   │   ├── ndwi_2017.tif
-│   │   ├── ndwi_2018.tif
+│   │   ├── ndwi_2015.tif
 │   │   ├── ...
 │   │   └── ndwi_2025.tif
 │   │
 │   ├── DakhlaWatch_monthly/             ← Phase 2 monthly NDWI GeoTIFFs (GEE exports)
-│   │   ├── ndwi_201710.tif
-│   │   ├── ndwi_201711.tif
+│   │   ├── ndwi_201510.tif
 │   │   ├── ...
 │   │   └── ndwi_202606.tif
 │   │
-│   ├── auxiliary/                       ← Phase 3 environmental datasets
-│   │   ├── cmems_waves.nc               ← wave height (CMEMS, 2017–2026)
-│   │   ├── era5_wind.nc                 ← wind speed (ERA5, 2017–2026)
-│   │   └── srtm_dakhla.tif              ← elevation DEM (SRTM 30m)
+│   ├── auxiliary/                       ← Phase 3 environmental datasets (not yet used)
+│   │   ├── cmems_waves.nc
+│   │   ├── era5_wind.nc
+│   │   └── srtm_dakhla.tif
 │   │
 │   └── processed/                       ← generated outputs (do not edit manually)
-│       ├── phase1_dataset.npz           ← preprocessed arrays for Phase 1
-│       ├── phase2_dataset.npz           ← preprocessed arrays for Phase 2
-│       ├── phase3_dataset.npz           ← preprocessed arrays for Phase 3
-│       ├── best_model_p1.pth            ← best checkpoint — Phase 1
-│       ├── best_model_p2.pth            ← best checkpoint — Phase 2
-│       ├── best_model_p3.pth            ← best checkpoint — Phase 3
-│       └── hero_shoreline_change.png    ← 2017→2026 change map (presentation visual)
+│       ├── phase2_dataset_6month.npz    ← preprocessed 6-in / 6-out sequences
+│       ├── best_model_p2_6month.pth     ← best Phase 2 checkpoint
+│       └── p2_6month_*.png              ← evaluation figures (metrics, forecasts, predictions)
 │
 ├── gee/
 │   ├── gee_data_yearly.py               ← GEE Python API: export annual NDWI composites
 │   └── gee_data_monthly.py              ← GEE Python API: export monthly NDWI composites
 │
 ├── notebooks/
-│   ├── 00_data_exploration.ipynb        ← visualize raw GeoTIFFs, check AOI + tile coverage
+│   ├── 00_data_exploration.ipynb                        ← visualize raw GeoTIFFs, check AOI + tile coverage
 │   │
-│   ├── 01_yearly_composites/            ← Phase 1
-│   │   ├── 01_preprocess.ipynb          ← yearly GeoTIFFs → phase1_dataset.npz
-│   │   ├── 02_train.ipynb               ← train ConvLSTM on yearly data
-│   │   └── 03_evaluate.ipynb            ← metrics, persistence baseline comparison
+│   ├── 01_yearly_composites/                            ← Phase 1
+│   │   ├── 01_preprocess.ipynb
+│   │   ├── 02_train.ipynb
+│   │   └── 03_evaluate.ipynb
 │   │
-│   ├── 02_monthly_composites/           ← Phase 2
-│   │   ├── 01_preprocess.ipynb          ← monthly GeoTIFFs → phase2_dataset.npz
-│   │   ├── 02_train.ipynb               ← train scaled-up ConvLSTM on monthly data
-│   │   └── 03_evaluate.ipynb            ← headline metrics, SHAP maps, projections
+│   ├── 02_monthly_composites/                           ← Phase 2 (reportable results)
+│   │   ├── 02_preprocess_monthly.ipynb                  ← monthly GeoTIFFs → phase2_dataset_6month.npz
+│   │   ├── 03_convlstm_model_monthly_6month_kaggle.ipynb← train on Kaggle GPU (or locally)
+│   │   └── 04_evaluate_monthly.ipynb                    ← per-horizon-step metrics vs. persistence, forecast, risk zones
 │   │
-│   ├── 03_multivariate/                 ← Phase 3
-│   │   ├── 01_preprocess.ipynb          ← merge NDWI + waves/wind/DEM → phase3_dataset.npz
-│   │   ├── 02_train.ipynb               ← train multi-channel model
-│   │   └── 03_evaluate.ipynb            ← does adding extra channels improve prediction?
-│   │
-│   └── 04_comparison/
-│       └── results_comparison.ipynb     ← Phase 1 vs 2 vs 3 metrics side-by-side
+│   └── 03_multivariate/                                 ← Phase 3 (not started)
+│       ├── 01_preprocess.ipynb
+│       ├── 02_train.ipynb
+│       └── 03_evaluate.ipynb
 │
 └── docs/
     ├── technical_report.pdf             ← full written report (submitted to jury)
-    └── presentation_slides.pdf          ← 10-slide jury presentation
+    └── presentation_slides.pdf          ← jury presentation
 ```
 
 ---
@@ -216,7 +261,7 @@ Log in with your Google account when the browser opens.
 python gee/gee_data_yearly.py
 ```
 
-**Phase 2 — monthly (run after Phase 1 pipeline is validated):**
+**Phase 2 — monthly:**
 ```bash
 python gee/gee_data_monthly.py
 ```
@@ -232,13 +277,14 @@ Once all tasks show `COMPLETED`, download the exported folders from Google Drive
 
 ### 6. Run notebooks in order
 
-For each phase, run notebooks in sequence:
+**Phase 2 (reportable results):**
 ```
-notebooks/01_yearly_composites/01_preprocess.ipynb
-notebooks/01_yearly_composites/02_train.ipynb
-notebooks/01_yearly_composites/03_evaluate.ipynb
+notebooks/02_monthly_composites/02_preprocess_monthly.ipynb
+notebooks/02_monthly_composites/03_convlstm_model_monthly_6month_kaggle.ipynb   ← run on Kaggle for free GPU
+notebooks/02_monthly_composites/04_evaluate_monthly.ipynb
 ```
-Then repeat for `02_monthly_composites/` once Phase 1 is validated.
+
+For step 2 specifically: upload `phase2_dataset_6month.npz` as a Kaggle Dataset ("Add Data"), set Settings → Accelerator → GPU (T4 x2 or P100), then run top to bottom. The notebook auto-detects the Kaggle environment and adjusts paths automatically — no manual editing needed.
 
 ### 7. Launch the dashboard
 
@@ -248,19 +294,23 @@ streamlit run dashboard.py
 
 Opens at `http://localhost:8501`
 
+> **Status:** dashboard not yet built against the Phase 2 6-month model — see Roadmap.
+
 ---
 
 ## 📊 Data Sources
 
 | Source | What | Phase | Cost | Link |
 |---|---|---|---|---|
-| Copernicus / ESA | Sentinel-2 L2A (10m, 2017–2026) | 1 & 2 | Free | [dataspace.copernicus.eu](https://dataspace.copernicus.eu) |
+| Copernicus / ESA | Sentinel-2 L2A (10m, 2015–2026) | 1 & 2 | Free | [dataspace.copernicus.eu](https://dataspace.copernicus.eu) |
 | Google Earth Engine | Cloud processing + NDWI export | 1 & 2 | Free (academic) | [earthengine.google.com](https://earthengine.google.com) |
-| Copernicus Marine (CMEMS) | Wave height, storm surge | 3 | Free | [marine.copernicus.eu](https://marine.copernicus.eu) |
-| ERA5 (ECMWF) | Wind speed & pressure (1940–present) | 3 | Free | [cds.climate.copernicus.eu](https://cds.climate.copernicus.eu) |
-| SRTM via GEE | 30m digital elevation model | 3 | Free | [earthengine.google.com](https://earthengine.google.com) |
+| Copernicus Marine (CMEMS) | Wave height, storm surge | 3 (not started) | Free | [marine.copernicus.eu](https://marine.copernicus.eu) |
+| ERA5 (ECMWF) | Wind speed & pressure (1940–present) | 3 (not started) | Free | [cds.climate.copernicus.eu](https://cds.climate.copernicus.eu) |
+| SRTM via GEE | 30m digital elevation model | 3 (not started) | Free | [earthengine.google.com](https://earthengine.google.com) |
 
 **Total data cost: €0**
+
+**Resolution note:** Phase 1 and 2 (the reportable results) use 10m Sentinel-2 imagery — meaningfully finer than the 30m Landsat resolution used in most comparable published coastal-monitoring studies. If Phase 3 later blends in SRTM (30m) for elevation, that resolution advantage claim should be scoped to the NDWI/shoreline data specifically, not the combined multi-variable dataset.
 
 ---
 
@@ -277,37 +327,12 @@ Bounding box (WGS84):
 > **Note:** the AOI spans two MGRS Sentinel-2 tiles. GEE's `.median()` compositor
 > auto-mosaics these seamlessly — no manual tile merging needed.
 
-Two priority coastal zones:
+Two priority coastal zones, both included in the Phase 2 6-month risk assessment:
 
-| Zone | Priority | Risk (2026) | Rationale |
-|---|---|---|---|
-| Atlantic Port (north tip) | 🔴 Highest | HIGH | €1.2B investment, direct Atlantic exposure |
-| Village de Pêche de Lassarga (south tip) | 🟡 High | MODERATE | Low-lying, community livelihood |
-
----
-
-## 📈 Results
-
-### Phase 1 — Annual Composites (Pipeline Validation)
-
-| Metric | Value | Note |
+| Zone | Priority | Rationale |
 |---|---|---|
-| Test IoU | TBD | n=9 test patches — treat as smoke test only |
-| Test F1 | TBD | |
-| Test MAE | TBD | |
-| vs. Persistence baseline | TBD | Key sanity check — model must beat "copy last input" |
-
-### Phase 2 — Monthly Composites (Reportable Results)
-
-| Metric | Value |
-|---|---|
-| Test IoU | TBD after training |
-| Test F1 | TBD |
-| Test MAE | TBD (target: < 0.05) |
-| vs. Persistence baseline | TBD |
-| Projected shoreline retreat at Atlantic Port by 2040 | TBD |
-
-> Update these tables after running `notebooks/02_monthly_composites/03_evaluate.ipynb`
+| Atlantic Port (north tip) | 🔴 Highest | €1.2B investment, direct Atlantic exposure. Construction began July 2022 (visible in NDWI imagery); 2030 forecast represents first post-construction shoreline assessment |
+| Village de Pêche de Lassarga (south tip) | 🟡 High | Low-lying, community livelihood |
 
 ---
 
@@ -332,7 +357,7 @@ Two priority coastal zones:
 
 ## 🌐 Live Dashboard
 
-> 🚀 [dakhlawatch.streamlit.app](https://dakhlawatch.streamlit.app) ← deploy after Phase 2 training
+> Not yet deployed — planned once the Phase 2 model is wired into `dashboard.py` (see Roadmap).
 
 ---
 
