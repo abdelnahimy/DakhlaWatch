@@ -588,7 +588,6 @@ SAVE_YEARS = [2030, 2040, 2050]
 
 ZONE_DEFS = {
     "Atlantic Port (N)": dict(rows=(0, 60), cols=(0, 256), color="#e74c3c"),
-    "Bay Lagoon (E)": dict(rows=(0, 256), cols=(180, 256), color="#3498db"),
     "Fishing Port (S)": dict(rows=(200, 256), cols=(0, 256), color="#2ecc71"),
 }
 
@@ -797,7 +796,6 @@ with tab_overview:
     st.markdown("#### Priority Coastal Zones")
     zc1, zc2, zc3 = st.columns(3)
     zc1.markdown("🔴 **Atlantic Port (N)**\n\n€1.2B port investment, highest exposure")
-    zc2.markdown("🔵 **Bay Lagoon (E)**\n\nSheltered, lower wave exposure")
     zc3.markdown("🟢 **Fishing Port (S)**\n\nVillage de Pêche de Lassarga, low-lying")
 
 # ---- Metrics ---------------------------------------------------------------
