@@ -72,6 +72,7 @@ The decoder outputs **6 channels in a single forward pass** — one probability 
 |---|---|---|---|
 | Phase 1 — Annual | ~36 samples (patch-augmented) | 2-layer, 16 hidden channels | ~75K |
 | Phase 2 — Monthly, 6-month forecast | 83 sequences (66 train / 8 val / 9 test), no patch augmentation | 2-layer ConvLSTM, 32 hidden channels + 6-channel multi-output decoder | 116,726 |
+| Phase 2 — Monthly, 12-month test | 77 sequences (61 train / 7 val / 9 test), no patch augmentation | Identical architecture, 12-channel decoder | ~116,850 (est.) — rejected, see Known Limitations |
 
 **Why no patch augmentation in Phase 2:** patch augmentation (splitting each 256×256 image into overlapping smaller tiles) was tested to increase sample count, but degraded results — most likely because many patches on this narrow peninsula land entirely in open ocean or entirely inland, with no shoreline in them at all, diluting the training signal. The full-image, non-augmented dataset (83 sequences) currently gives the best validated results. A shoreline-fraction filter for patch extraction is a planned follow-up (see Roadmap), not yet implemented.
 
@@ -106,9 +107,19 @@ Evaluated on 9 held-out test sequences (first target months 2025-05 through 2026
 
 ### Phase 1 — Annual Composites (Pipeline Validation)
 
-| Metric | Value | Note |
-|---|---|---|
-| Test IoU / F1 / MAE | Not evaluated for this submission | Phase 1 served as an end-to-end pipeline smoke test only; Phase 2 is the reportable model |
+| Metric | Value |
+|---|---|
+| Test IoU | 0.9888 |
+| Test F1 | 0.9944 |
+| Test MAE | 0.0239 |
+
+> **Read these numbers as a pipeline smoke test, not a competing result to Phase 2 — for two specific reasons:**
+> 1. **Test set size is 1 sample** (predicting the single held-out year, 2025, from a 5-year input window). A single test sample means these numbers confirm the pipeline runs end-to-end and produces sane output — they carry no statistical weight, and a different single test year could easily give a different score.
+> 2. **No persistence baseline was computed for Phase 1.** Unlike Phase 2, there's no "does the model beat naively copying last year forward" check here, so on their own these numbers can't establish that the model learned anything beyond what a trivial baseline would get. This is a design gap in the Phase 1 notebook, not evidence the model is unskilled — it's simply unmeasured.
+>
+> Phase 1 also still uses the **autoregressive 2030/2040/2050 rollout** that was deliberately dropped from Phase 2 for the reasons in [Known Limitations](#-known-limitations--honest-scope) (compounding error over an unvalidated multi-decade horizon). Any 2030+ figures produced by the Phase 1 notebook inherit that same limitation and are not part of this submission's reported results.
+>
+> **Bottom line:** Phase 1's role in this project is what it was designed for — proving the GEE → preprocessing → ConvLSTM → evaluation pipeline works before committing to Phase 2's denser, better-validated monthly data. Phase 2 (with its persistence-baseline comparison, per-horizon-step evaluation, and 12-month test as a scope check) is the model this submission stands behind.
 
 ---
 
@@ -116,7 +127,9 @@ Evaluated on 9 held-out test sequences (first target months 2025-05 through 2026
 
 Documented here deliberately, so the jury sees these as understood trade-offs rather than gaps discovered later:
 
-1. **Fixed 6-month horizon, not decade-scale.** An earlier version of this project attempted 2030/2040/2050 projections via autoregressive rollout (repeatedly feeding the model's own predictions back in as input for hundreds of steps). That approach was dropped: the underlying 1-month model didn't even reliably beat persistence at 1 step, so extrapolating it 20+ years compounded an unvalidated model over an enormous horizon. The current direct multi-output model is validated only for the 6-month horizon it was built and tested for.
+1. **Fixed 6-month horizon, not decade-scale — and this was empirically tested, not just assumed.** An earlier version of this project attempted 2030/2040/2050 projections via autoregressive rollout (repeatedly feeding the model's own predictions back in as input for hundreds of steps). That approach was dropped: the underlying 1-month model didn't even reliably beat persistence at 1 step, so extrapolating it 20+ years compounded an unvalidated model over an enormous horizon.
+
+   A 12-month direct multi-output variant (same architecture, same training recipe, retrained on 77 sequences with the target window doubled) was also built and evaluated as a direct test of whether the horizon could be safely extended. It could not: val loss roughly doubled (0.157 vs. 0.073), and the model **lost to the persistence baseline on IoU and F1 at all 12 horizon steps**, including t+1 — where the 6-month model wins. This is a genuine capacity/data limit, not a horizon-length technicality: doubling the output horizon with the same ~116K-parameter model and ~60-70 training sequences diluted what each step could learn, rather than simply degrading gracefully at longer horizons. The 6-month model remains the validated, reportable result; the 12-month test is retained here as evidence for why the horizon is scoped where it is, not extended further.
 2. **Small dataset.** 83 usable sequences total after quality filtering — deep learning results on this scale should be read as a validated proof of concept, not a large-sample statistical guarantee.
 3. **Residual cloud contamination.** The quality filter drops months below 55% detected water coverage, which catches severe cloud cover, but some months just above that threshold (observed in June–September) still show visible atmospheric streaking that likely adds some label noise the model has to learn around.
 4. **Patch augmentation not currently used.** Tested, made results worse for the reason above — noted here so it doesn't look like an oversight.
@@ -156,8 +169,9 @@ Extend the model with additional environmental channels:
 - [ ] Shoreline-fraction filter for patch extraction, to retry patch augmentation without diluting training signal with shoreline-free patches
 - [ ] SHAP explainability maps (currently referenced as a planned feature, not yet built)
 - [ ] Sentinel-1 SAR fusion to recover the 8 cloud-dropped months and close remaining temporal gaps
-- [ ] Phase 3 multi-variable model (wave height, wind, elevation)
+- [ ] Phase 3 multi-variable model (wave height, wind, elevation) — likely a prerequisite for any horizon extension beyond 6 months, given the 12-month NDWI-only test below did not hold up
 - [ ] Long-range (2030+) projection, once a longer-horizon architecture is separately validated rather than extrapolated from the 6-month model
+- [x] ~~Test whether the forecast horizon can be safely extended past 6 months~~ — tested at 12 months; rejected (see Known Limitations). Revisit only alongside Phase 3 additional input channels, not with NDWI alone.
 - [ ] Live Streamlit dashboard deployment
 
 ---
@@ -209,12 +223,19 @@ DakhlaWatch/
 │   ├── 02_monthly_composites/                           ← Phase 2 (reportable results)
 │   │   ├── 02_preprocess_monthly.ipynb                  ← monthly GeoTIFFs → phase2_dataset_6month.npz
 │   │   ├── 03_convlstm_model_monthly_6month_kaggle.ipynb← train on Kaggle GPU (or locally)
-│   │   └── 04_evaluate_monthly.ipynb                    ← per-horizon-step metrics vs. persistence, forecast, risk zones
+│   │   ├── 04_evaluate_monthly.ipynb                    ← per-horizon-step metrics vs. persistence, forecast, risk zones
+│   │   │
+│   │   ├── 02_preprocess_monthly_12month.ipynb          ← 12-month variant → phase2_dataset_12month.npz
+│   │   ├── 03_convlstm_model_monthly_12month_kaggle.ipynb← train the 12-month test model
+│   │   └── 04_evaluate_monthly_12month.ipynb            ← 12-month evaluation (rejected — see Known Limitations)
 │   │
-│   └── 03_multivariate/                                 ← Phase 3 (not started)
-│       ├── 01_preprocess.ipynb
-│       ├── 02_train.ipynb
-│       └── 03_evaluate.ipynb
+│   ├── 03_multivariate/                                 ← Phase 3 (not started)
+│   │   ├── 01_preprocess.ipynb
+│   │   ├── 02_train.ipynb
+│   │   └── 03_evaluate.ipynb
+│   │
+│   └── 04_comparison/
+│       └── results_comparison.ipynb                     ← Phase 1 vs. Phase 2 (6-month) vs. Phase 2 (12-month) side-by-side
 │
 └── docs/
     ├── technical_report.pdf             ← full written report (submitted to jury)
@@ -331,7 +352,7 @@ Two priority coastal zones, both included in the Phase 2 6-month risk assessment
 
 | Zone | Priority | Rationale |
 |---|---|---|
-| Atlantic Port (north tip) | 🔴 Highest | €1.2B investment, direct Atlantic exposure. Construction began July 2022 (visible in NDWI imagery); 2030 forecast represents first post-construction shoreline assessment |
+| Atlantic Port (north tip) | 🔴 Highest | €1.2B investment, direct Atlantic exposure. Construction began July 2022 (visible in NDWI imagery) |
 | Village de Pêche de Lassarga (south tip) | 🟡 High | Low-lying, community livelihood |
 
 ---
